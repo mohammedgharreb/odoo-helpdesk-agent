@@ -10,7 +10,8 @@ from langchain_ollama import ChatOllama
 
 from tools import (count_tickets, search_tickets, ticket_stats_by,
                    get_ticket, list_stages, get_overdue_tickets,
-                   list_teams, list_agents, update_ticket)
+                   list_teams, list_agents, update_ticket,
+                   semantic_search_tickets)
 
 # --- System prompt ----------------------------------------------------------
 
@@ -28,6 +29,9 @@ Rules:
 - If a search by name or team returns nothing, call list_agents or list_teams,
   then retry with the closest real name. Only ask the user after tools have
   failed twice, and ask one short specific question.
+- Use semantic_search_tickets when the user asks by meaning or similarity
+  ("tickets about login problems", "similar to ticket 12") rather than exact
+  filters, then quote the real ticket ids it returns.
 - update_ticket changes real data in Odoo - only call it when the user clearly
   asked to change a ticket's stage or assignee, and confirm exactly what you
   changed in your answer."""
@@ -39,7 +43,8 @@ agent = create_agent(
     model=ChatOllama(model="qwen2.5:7b", temperature=0),
     tools=[count_tickets, search_tickets, ticket_stats_by,
            get_ticket, list_stages, get_overdue_tickets,
-           list_teams, list_agents, update_ticket],
+           list_teams, list_agents, update_ticket,
+           semantic_search_tickets],
     system_prompt=SYSTEM_PROMPT,
 )
 

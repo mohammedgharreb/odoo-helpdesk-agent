@@ -18,6 +18,12 @@ FIELDS = ["name", "stage_id", "priority", "team_id", "user_id",
           "partner_id", "create_date", "sla_deadline"]
 MAX_ROWS = 50  # hard cap on rows returned to the model
 
+# Semantic search settings (must match sync_embeddings.py).
+CHROMA_DIR = "./chroma_db"
+CHROMA_COLLECTION = "helpdesk_tickets"
+EMBED_MODEL = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+_vector_store = None  # loaded on first use so the agent starts fast
+
 
 # --- Helpers ----------------------------------------------------------------
 
@@ -179,3 +185,44 @@ def update_ticket(ticket_id: int, stage: str | None = None,
     odoo(TICKET, "write", [ticket_id], values)
     rows = odoo(TICKET, "read", [ticket_id], fields=FIELDS)
     return {"updated": values, "ticket": rows[0]}
+
+
+# --- Semantic search --------------------------------------------------------
+
+# Load embeddings + Chroma only when first needed.
+def _get_store():
+    global _vector_store
+    if _vector_store is None:
+        from langchain_chroma import Chroma
+        from langchain_huggingface import HuggingFaceEmbeddings
+        _vector_store = Chroma(
+            collection_name=CHROMA_COLLECTION,
+            embedding_function=HuggingFaceEmbeddings(model_name=EMBED_MODEL),
+            persist_directory=CHROMA_DIR)
+    return _vector_store
+
+# Similarity search over locally embedded tickets.
+@tool
+def semantic_search_tickets(query: str, limit: int = 5) -> dict:
+    """Find helpdesk tickets by meaning (semantic similarity), not exact
+    filters. Use when the user describes a topic or asks for similar
+    tickets, in Arabic or English. Returns ticket ids, names, similarity
+    (0 to 1, higher is closer) and key metadata. limit is capped at 50."""
+    import os
+    if not os.path.isdir(CHROMA_DIR):
+        return {"error": "No ticket index found. Run `python sync_embeddings.py` first."}
+    store = _get_store()
+    if store._collection.count() == 0:
+        return {"error": "Ticket index is empty. Run `python sync_embeddings.py` first."}
+    hits = store.similarity_search_with_relevance_scores(
+        query, k=max(1, min(limit, MAX_ROWS)))
+    results = [{"id": doc.metadata.get("ticket_id"),
+                "name": doc.metadata.get("name"),
+                "similarity": round(float(score), 3),
+                "stage": doc.metadata.get("stage"),
+                "priority": doc.metadata.get("priority"),
+                "team": doc.metadata.get("team"),
+                "assignee": doc.metadata.get("assignee")}
+               for doc, score in hits]
+    return {"note": "Results are ranked by meaning, not by exact filters.",
+            "results": results}

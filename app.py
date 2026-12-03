@@ -2,6 +2,7 @@
 
 Flow: browser mic -> /api/voice (faster-whisper, CPU) -> agent (Ollama)
       -> JSON {question, reply, audio_url} -> edge-tts mp3 played in page.
+Typed questions (/api/chat) get a text-only reply (audio_url is null).
 """
 import asyncio
 import os
@@ -70,17 +71,22 @@ def synthesize(text: str):
     return f"/audio/{name}"
 
 
-def answer(question: str):
-    """Ask the agent, add speech, and return the JSON response."""
+def answer(question: str, speak: bool = True):
+    """Ask the agent and return the JSON response.
+
+    speak=True (voice questions) adds an edge-tts mp3; speak=False (typed
+    questions) returns text only and never calls edge-tts.
+    """
     try:
         reply = ask_agent(question)
     except Exception as e:  # Ollama down, Odoo down, etc.
         return jsonify(error=f"Agent error: {e}", question=question), 500
-    try:
-        audio_url = synthesize(reply)
-    except Exception as e:  # edge-tts needs internet
-        print("TTS failed:", e)
-        audio_url = None
+    audio_url = None
+    if speak:
+        try:
+            audio_url = synthesize(reply)
+        except Exception as e:  # edge-tts needs internet
+            print("TTS failed:", e)
     return jsonify(question=question, reply=reply, audio_url=audio_url)
 
 
@@ -95,11 +101,11 @@ def index():
 
 @app.post("/api/chat")
 def chat():
-    """Answer a typed question: JSON {"text": "..."}."""
+    """Answer a typed question (text-only reply): JSON {"text": "..."}."""
     q = (request.get_json(silent=True) or {}).get("text", "").strip()
     if not q:
         return jsonify(error="Empty question"), 400
-    return answer(q)
+    return answer(q, speak=False)  # typed question: no TTS
 
 
 @app.post("/api/voice")

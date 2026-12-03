@@ -1,0 +1,11 @@
+python-dotenv
+langchain
+langchain-ollama
+langchain-mcp-adapters
+flask
+faster-whisper
+edge-tts
+chromadb
+langchain-chroma
+langchain-huggingface
+sentence-transformers
